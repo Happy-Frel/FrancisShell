@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 int main(void){
     char line[32];
@@ -10,9 +11,26 @@ int main(void){
         if (fgets(line, sizeof(line), stdin) == NULL)
             break;
         
-        if (line[0] == '\n')
-            continue;
+        char *argv[32];
+        int argc = 0;
+
+        char *token = strtok(line, " \t\n");
+
+        while(token != NULL){
+            argv[argc] = token;
+            argc++;
+
+            token = strtok(NULL, " \t\n");
+        }
+        argv[argc] = NULL;
         
-        printf("Received: %s", line);
+        if (argc == 0)
+            continue;
+
+        printf("argc = %d\n", argc);
+
+        for(int i = 0; i < argc; i++){
+        printf("argv[%d] = %s\n", i, argv[i]);
+}
     }
 }
