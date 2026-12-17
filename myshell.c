@@ -1,5 +1,9 @@
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 int main(void){
     char line[32];
@@ -27,10 +31,25 @@ int main(void){
         if (argc == 0)
             continue;
 
-        printf("argc = %d\n", argc);
+        if (strcmp(argv[0], "exit") == 0){
+            break;
+        }
 
-        for(int i = 0; i < argc; i++){
-        printf("argv[%d] = %s\n", i, argv[i]);
-}
+        pid_t pid = fork();
+
+        if (pid<0){
+            perror("fork");
+        }
+
+        else if (pid == 0){
+            execve(argv[0], argv, environ);
+
+            perror("execve");
+            _exit(1);
+        }
+
+        else {
+            waitpid(pid, NULL, 0);
+        }
     }
 }
