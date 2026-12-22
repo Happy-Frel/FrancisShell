@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <signal.h>
 #include <errno.h>
+#include <sys/select.h>
 
 #define MAX_JOBS 16
 #define MAX_LINE 128
@@ -45,6 +46,7 @@ static void signal_handler(int sig);
 static void init_signals(void);
 static void reap_jobs(void);
 static void child_notice(int sig);
+static void wait_input(void);
 
 int main(void){
     
@@ -52,16 +54,19 @@ int main(void){
     char cmdline[MAX_LINE];
     char *argv[MAX_LINE];
 
+    setvbuf(stdin, NULL, _IONBF, 0);
     init_signals();
 
     while(1){
-        reap_jobs();
-
         printf("Myshell> ");
         fflush(stdout);
 
+        wait_input();
+
         if (fgets(line, sizeof(line), stdin) == NULL)
             break;
+
+        reap_jobs();
 
         line[strcspn(line, "\n")] = '\0';
         strcpy(cmdline, line);
@@ -308,6 +313,7 @@ static void init_signals(void){
     struct sigaction sa = {0};
     struct sigaction ch = {0};
 
+    ch.sa_flags = SA_RESTART;
     ch.sa_handler = child_notice;
     sigemptyset(&ch.sa_mask);
 
@@ -350,4 +356,43 @@ static void reap_jobs(void){
 
 static void child_notice(int sig){
     (void)sig;
+}
+
+static void wait_input(void){
+    sigset_t block, old;
+
+    sigemptyset(&block);
+    sigaddset(&block, SIGCHLD);
+
+    // 暂时屏蔽 SIGCHLD
+    if (sigprocmask(SIG_BLOCK, &block, &old) == -1){
+        perror("sigprocmask");
+        exit(1);
+    }
+
+    for (;;){
+        reap_jobs();
+
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(STDIN_FILENO, &fds);
+
+        // 等待输入，同时临时恢复原来的信号屏蔽设置
+        int n = pselect(STDIN_FILENO + 1, &fds,
+                        NULL, NULL, NULL, &old);
+
+        if (n > 0)
+            break;
+
+        if (n < 0 && errno != EINTR){
+            perror("pselect");
+            exit(1);
+        }
+    }
+
+    // 恢复原有的信号屏蔽设置
+    if (sigprocmask(SIG_SETMASK, &old, NULL) == -1){
+        perror("sigprocmask");
+        exit(1);
+    }
 }
