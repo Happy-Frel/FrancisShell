@@ -33,9 +33,9 @@ static int parse_line(char *line, char *argv[], bool *background);
 static void execute(char *argv[], bool background, const char *cmdline);
 static int add_job(pid_t pid, JobState state, const char *cmdline);
 static void delete_job(pid_t pid);
-static void list_jobs();
+static void list_jobs(void);
 static Job *get_job_by_jid(int jid);
-static void foreground_job(int jid);
+static void switch_job(int jid, bool background);
 static Job *get_job_by_pid(pid_t pid);
 static void wait_foreground(pid_t pid);
 static void update_job_status(pid_t pid, int status);
@@ -78,9 +78,10 @@ int main(void){
             continue;
         }
 
-        if (strcmp(argv[0], "fg") == 0){
+        if (strcmp(argv[0], "fg") == 0 || 
+            strcmp(argv[0], "bg") == 0){
             if (count != 2 || argv[1][0] != '%'){
-                printf("Usage: fg %%jid\n");
+                printf("Usage: %s %%jid\n", argv[0]);
                 continue;
             }
 
@@ -92,7 +93,9 @@ int main(void){
                 continue;
             }
 
-            foreground_job((int)jid);
+            bool bg = strcmp(argv[0], "bg") == 0;
+
+            switch_job((int)jid, bg);
             continue;
         }
 
@@ -225,7 +228,7 @@ static Job *get_job_by_pid(pid_t pid){
     return NULL;
 }
 
-static void foreground_job(int jid){
+static void switch_job(int jid, bool background){
     Job *job = get_job_by_jid(jid);
 
     if (job == NULL){
@@ -233,11 +236,17 @@ static void foreground_job(int jid){
         return;
     }
 
-    job->state = FG;
-    
-    pid_t pid = job->pid;
+    if (job->state == STOPPED){
+        if (kill(job->pid, SIGCONT) == -1){
+            perror("kill");
+            return;
+        }
+    }
 
-    wait_foreground(pid);
+    job->state = background ? BG : FG;
+    if (!background){
+        wait_foreground(job->pid);
+    }
 }
 
 static void wait_foreground(pid_t pid){
