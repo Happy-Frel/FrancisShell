@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <errno.h>
 
 #define MAX_JOBS 16
 #define MAX_LINE 128
@@ -25,6 +26,7 @@ typedef struct
 } Job;
 
 static Job jobs[MAX_JOBS];
+static volatile sig_atomic_t fg_pid = 0;
 
 
 extern char **environ;
@@ -39,12 +41,16 @@ static void switch_job(int jid, bool background);
 static Job *get_job_by_pid(pid_t pid);
 static void wait_foreground(pid_t pid);
 static void update_job_status(pid_t pid, int status);
+static void signal_handler(int sig);
+static void init_signals(void);
 
 int main(void){
     
     char line[MAX_LINE];
     char cmdline[MAX_LINE];
     char *argv[MAX_LINE];
+
+    init_signals();
 
     while(1){
         pid_t pid;
@@ -135,6 +141,11 @@ static void execute(char *argv[], bool background, const char *cmdline){
     }
 
     else if (pid == 0){
+        if (setpgid(0, 0) == -1){
+            perror("setpgid");
+            _exit(1);
+        }
+
         execve(argv[0], argv, environ);
 
         perror("execve");
@@ -252,9 +263,13 @@ static void switch_job(int jid, bool background){
 static void wait_foreground(pid_t pid){
     int status;
 
+    fg_pid = pid;
+
     if (waitpid(pid, &status, WUNTRACED) == pid){
         update_job_status(pid, status);
     }
+
+    fg_pid = 0;
 }
 
 static void update_job_status(pid_t pid, int status){
@@ -278,3 +293,27 @@ static void update_job_status(pid_t pid, int status){
     }
 }
 
+static void init_signals(void){
+    struct sigaction sa = {0};
+
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+
+    if (sigaction(SIGINT, &sa, NULL) == -1 ||
+        sigaction(SIGTSTP, &sa, NULL) == -1){
+        perror("sigaction");
+        exit(1);
+    }
+}
+
+static void signal_handler(int sig){
+    int saved_errno = errno;
+    pid_t pid = fg_pid;
+
+    if (pid > 0){
+        kill(-pid, sig);
+    }
+
+    errno = saved_errno;
+}
