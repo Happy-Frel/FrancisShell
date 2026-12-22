@@ -28,9 +28,10 @@ static Job jobs[MAX_JOBS];
 extern char **environ;
 
 static int parse_line(char *line, char *argv[], bool *background);
-static void execute(char *argv[], bool background);
+static void execute(char *argv[], bool background, const char *cmdline);
 static int add_job(pid_t pid, JobState state, const char *cmdline);
 static void delete_job(pid_t pid);
+static void list_jobs();
 
 int main(void){
     
@@ -54,7 +55,7 @@ int main(void){
         strcpy(cmdline, line);
 
         bool background = false;
-        int count = parse_line(line, argv, &background, cmdline);
+        int count = parse_line(line, argv, &background);
 
         if (count == 0)
             continue;
@@ -63,7 +64,12 @@ int main(void){
             break;
         }
 
-        execute(argv, background);
+        if (strcmp(argv[0], "jobs") == 0){
+            list_jobs();
+            continue;
+        }
+
+        execute(argv, background, cmdline);
     }
 
     return 0;
@@ -91,7 +97,7 @@ static int parse_line(char *line, char *argv[], bool *background){
     return argc;
 }
 
-static void execute(char *argv[], bool background, char *cmdline){
+static void execute(char *argv[], bool background, const char *cmdline){
     pid_t pid = fork();
 
     if (pid<0){
@@ -143,6 +149,34 @@ static void delete_job(pid_t pid){
             jobs[i] = (Job){0};
             return;
         }
+    }
+}
+
+static void list_jobs(void) {
+    for (int i=0; i < MAX_JOBS; i++){
+        if (jobs[i].state == UNDEF)
+            continue;
+        
+        printf("[%d] (%ld) ", jobs[i].jid, (long)jobs[i].pid);
+
+        switch (jobs[i].state){
+            case FG:
+                printf("Foreground ");
+                break;
+
+            case BG:
+                printf("Running ");
+                break;
+
+            case STOPPED:
+                printf("Stopped ");
+                break;
+
+            default:
+                break;
+        }
+
+        printf("%s\n", jobs[i].cmdline);
     }
 }
 
