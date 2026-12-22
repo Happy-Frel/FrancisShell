@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 #define MAX_JOBS 16
 #define MAX_LINE 128
@@ -35,6 +36,9 @@ static void delete_job(pid_t pid);
 static void list_jobs();
 static Job *get_job_by_jid(int jid);
 static void foreground_job(int jid);
+static Job *get_job_by_pid(pid_t pid);
+static void wait_foreground(pid_t pid);
+static void update_job_status(pid_t pid, int status);
 
 int main(void){
     
@@ -44,8 +48,10 @@ int main(void){
 
     while(1){
         pid_t pid;
-        while ((pid = waitpid(-1, NULL, WNOHANG)) > 0){
-            delete_job(pid);
+        int status;
+        while ((pid = waitpid(-1, &status, 
+            WNOHANG | WUNTRACED | WCONTINUED)) > 0){
+            update_job_status(pid, status);
         }
 
         printf("Myshell> ");
@@ -142,9 +148,7 @@ static void execute(char *argv[], bool background, const char *cmdline){
         }
 
         else {
-            if (waitpid(pid, NULL, 0) == pid){
-                delete_job(pid);
-            }
+            wait_foreground(pid);
         }
     }
 }
@@ -211,6 +215,16 @@ static Job *get_job_by_jid(int jid){
     return &jobs[jid - 1];
 }
 
+static Job *get_job_by_pid(pid_t pid){
+    for (int i=0; i < MAX_JOBS; i++){
+        if (jobs[i].state != UNDEF && jobs[i].pid == pid){
+            return &jobs[i];
+        }
+    }
+
+    return NULL;
+}
+
 static void foreground_job(int jid){
     Job *job = get_job_by_jid(jid);
 
@@ -223,7 +237,35 @@ static void foreground_job(int jid){
     
     pid_t pid = job->pid;
 
-    if (waitpid(pid, NULL, 0) == pid){
-        delete_job(pid);
+    wait_foreground(pid);
+}
+
+static void wait_foreground(pid_t pid){
+    int status;
+
+    if (waitpid(pid, &status, WUNTRACED) == pid){
+        update_job_status(pid, status);
     }
 }
+
+static void update_job_status(pid_t pid, int status){
+    Job *job = get_job_by_pid(pid);
+
+    if (job == NULL)
+        return;
+
+    if (WIFEXITED(status) || WIFSIGNALED(status)){
+        delete_job(pid);
+    }
+
+    else if (WIFSTOPPED(status)){
+        job->state = STOPPED;
+    }
+
+    else if (WIFCONTINUED(status)){
+        if (job->state == STOPPED){
+            job->state = BG;
+        }
+    }
+}
+
