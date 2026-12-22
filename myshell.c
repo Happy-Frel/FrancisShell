@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <sys/wait.h>
 
@@ -32,6 +33,8 @@ static void execute(char *argv[], bool background, const char *cmdline);
 static int add_job(pid_t pid, JobState state, const char *cmdline);
 static void delete_job(pid_t pid);
 static void list_jobs();
+static Job *get_job_by_jid(int jid);
+static void foreground_job(int jid);
 
 int main(void){
     
@@ -66,6 +69,24 @@ int main(void){
 
         if (strcmp(argv[0], "jobs") == 0){
             list_jobs();
+            continue;
+        }
+
+        if (strcmp(argv[0], "fg") == 0){
+            if (count != 2 || argv[1][0] != '%'){
+                printf("Usage: fg %%jid\n");
+                continue;
+            }
+
+            char *end;
+            long jid = strtol(argv[1] + 1, &end, 10);
+
+            if (*end != '\0' || jid < 1 || jid > MAX_JOBS){
+                printf("Invalid job ID.\n");
+                continue;
+            }
+
+            foreground_job((int)jid);
             continue;
         }
 
@@ -180,4 +201,29 @@ static void list_jobs(void) {
     }
 }
 
+static Job *get_job_by_jid(int jid){
+    if (jid < 1 || jid > MAX_JOBS)
+        return NULL;
+    
+    if (jobs[jid-1].state == UNDEF)
+        return NULL;
 
+    return &jobs[jid - 1];
+}
+
+static void foreground_job(int jid){
+    Job *job = get_job_by_jid(jid);
+
+    if (job == NULL){
+        printf("No such job.\n");
+        return;
+    }
+
+    job->state = FG;
+    
+    pid_t pid = job->pid;
+
+    if (waitpid(pid, NULL, 0) == pid){
+        delete_job(pid);
+    }
+}
