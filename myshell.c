@@ -4,18 +4,44 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+#define MAX_JOBS 16
+#define MAX_LINE 128
+
+typedef enum {
+    UNDEF,
+    FG,
+    BG,
+    STOPPED
+} JobState;
+
+typedef struct 
+{
+    int jid;
+    pid_t pid;
+    JobState state;
+    char cmdline[MAX_LINE];
+} Job;
+
+static Job jobs[MAX_JOBS];
+
+
 extern char **environ;
 
 static int parse_line(char *line, char *argv[], bool *background);
 static void execute(char *argv[], bool background);
+static int add_job(pid_t pid, JobState state, const char *cmdline);
+static void delete_job(pid_t pid);
 
 int main(void){
     
-    char line[32];
-    char *argv[32];
+    char line[MAX_LINE];
+    char cmdline[MAX_LINE];
+    char *argv[MAX_LINE];
 
     while(1){
-        while (waitpid(-1, NULL, WNOHANG) > 0){
+        pid_t pid;
+        while ((pid = waitpid(-1, NULL, WNOHANG)) > 0){
+            delete_job(pid);
         }
 
         printf("Myshell> ");
@@ -24,8 +50,11 @@ int main(void){
         if (fgets(line, sizeof(line), stdin) == NULL)
             break;
 
+        line[strcspn(line, "\n")] = '\0';
+        strcpy(cmdline, line);
+
         bool background = false;
-        int count = parse_line(line, argv, &background);
+        int count = parse_line(line, argv, &background, cmdline);
 
         if (count == 0)
             continue;
@@ -62,7 +91,7 @@ static int parse_line(char *line, char *argv[], bool *background){
     return argc;
 }
 
-static void execute(char *argv[], bool background){
+static void execute(char *argv[], bool background, char *cmdline){
     pid_t pid = fork();
 
     if (pid<0){
@@ -76,12 +105,45 @@ static void execute(char *argv[], bool background){
         _exit(1);
     }
 
-    else if (background){
-        printf("[bg] PID = %ld\n", (long)pid);
-    }
-
     else {
-        waitpid(pid, NULL, 0);
+        JobState state = background ? BG : FG;
+
+        int jid = add_job(pid, state, cmdline);
+
+        if (background){
+            printf("[%d] PID = %ld\n", jid, (long)pid);
+        }
+
+        else {
+            if (waitpid(pid, NULL, 0) == pid){
+                delete_job(pid);
+            }
+        }
+    }
+}
+
+static int add_job(pid_t pid, JobState state, const char *cmdline){
+    for (int i=0; i < MAX_JOBS; i++){
+        if (jobs[i].state == UNDEF){
+            jobs[i].jid = i+1;
+            jobs[i].pid = pid;
+            jobs[i].state = state;
+            strcpy(jobs[i].cmdline, cmdline);
+
+            return jobs[i].jid;
+        }
     }
 
+    return -1;
 }
+
+static void delete_job(pid_t pid){
+    for (int i=0; i < MAX_JOBS; i++){
+        if (jobs[i].state != UNDEF && jobs[i].pid == pid){
+            jobs[i] = (Job){0};
+            return;
+        }
+    }
+}
+
+
