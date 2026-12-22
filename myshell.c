@@ -43,6 +43,8 @@ static void wait_foreground(pid_t pid);
 static void update_job_status(pid_t pid, int status);
 static void signal_handler(int sig);
 static void init_signals(void);
+static void reap_jobs(void);
+static void child_notice(int sig);
 
 int main(void){
     
@@ -53,12 +55,7 @@ int main(void){
     init_signals();
 
     while(1){
-        pid_t pid;
-        int status;
-        while ((pid = waitpid(-1, &status, 
-            WNOHANG | WUNTRACED | WCONTINUED)) > 0){
-            update_job_status(pid, status);
-        }
+        reap_jobs();
 
         printf("Myshell> ");
         fflush(stdout);
@@ -265,8 +262,22 @@ static void wait_foreground(pid_t pid){
 
     fg_pid = pid;
 
-    if (waitpid(pid, &status, WUNTRACED) == pid){
-        update_job_status(pid, status);
+    for (;;){
+        pid_t changed = waitpid(-1, &status,
+                                WUNTRACED | WCONTINUED);
+
+        if (changed < 0){
+            if (errno == EINTR)
+                continue;
+
+            perror("waitpid");
+            break;
+        }
+
+        update_job_status(changed, status);
+
+        if (changed == pid && !WIFCONTINUED(status))
+            break;
     }
 
     fg_pid = 0;
@@ -295,6 +306,15 @@ static void update_job_status(pid_t pid, int status){
 
 static void init_signals(void){
     struct sigaction sa = {0};
+    struct sigaction ch = {0};
+
+    ch.sa_handler = child_notice;
+    sigemptyset(&ch.sa_mask);
+
+    if (sigaction(SIGCHLD, &ch, NULL) == -1){
+        perror("sigaction");
+        exit(1);
+    }
 
     sa.sa_handler = signal_handler;
     sigemptyset(&sa.sa_mask);
@@ -316,4 +336,18 @@ static void signal_handler(int sig){
     }
 
     errno = saved_errno;
+}
+
+static void reap_jobs(void){
+    int status;
+    pid_t pid;
+
+    while ((pid = waitpid(-1, &status,
+           WNOHANG | WUNTRACED | WCONTINUED)) > 0){
+        update_job_status(pid, status);
+    }
+}
+
+static void child_notice(int sig){
+    (void)sig;
 }
